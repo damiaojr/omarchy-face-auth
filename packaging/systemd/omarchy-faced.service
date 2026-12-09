@@ -1,0 +1,33 @@
+[Unit]
+Description=Omarchy Native IR Face Authentication Daemon
+Documentation=https://github.com/damiaojr/omarchy-face-auth
+After=systemd-udev-settle.service local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/omarchy-faced --socket /run/omarchy-face/faced.sock --data-dir /var/lib/omarchy-face --models-dir /usr/share/omarchy-face/models
+RuntimeDirectory=omarchy-face
+RuntimeDirectoryMode=0755
+StateDirectory=omarchy-face
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=2
+
+# Sandboxing & privilege hardening
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+DevicePolicy=closed
+# Major 236 (media: /dev/media*) and major 81 (video4linux: /dev/video*, /dev/v4l-subdev*)
+DeviceAllow=char-media rw
+DeviceAllow=char-video4linux rw
+ReadOnlyPaths=-/usr/share/omarchy-face/models -/proc/acpi/button/lid
+
+[Install]
+WantedBy=multi-user.target

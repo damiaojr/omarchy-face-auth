@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "anansi.face-auth",
+  "name": "Face Auth",
+  "version": "1.0.0",
+  "author": "anansi",
+  "description": "Active IR face authentication controls and enrollment",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Face Auth",
+    "description": "Active IR face authentication controls and enrollment",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

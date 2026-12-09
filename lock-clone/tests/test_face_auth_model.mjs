@@ -1,0 +1,199 @@
+import assert from "node:assert/strict"
+import { createRequire } from "node:module"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const require = createRequire(import.meta.url)
+const Model = require(path.join(__dirname, "..", "FaceAuthModel.js"))
+
+let passed = 0
+function test(name, fn) {
+  fn()
+  passed += 1
+  console.log(`PASS: ${name}`)
+}
+
+const READY_JSON = JSON.stringify({
+  ok: true,
+  enabled: true,
+  camera_available: true,
+  strobe_available: true,
+  models_loaded: true,
+  lid_closed: false,
+  enrolled_count: 2
+})
+
+test("classifyProbe requires PAM + enabled + strobe + camera + models + templates + lid open", () => {
+  assert.equal(Model.classifyProbe(true, READY_JSON), "ready")
+  assert.equal(Model.classifyProbe(false, READY_JSON), "no")
+  assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: false, camera_available: true, strobe_available: true, models_loaded: true, enrolled_count: 1 })), "no")
+  assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: true, camera_available: true, strobe_available: false, models_loaded: true, enrolled_count: 1 })), "no")
+  assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: true, camera_available: true, strobe_available: true, models_loaded: true, enrolled_count: 0 })), "no")
+  assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: true, camera_available: true, strobe_available: true, models_loaded: true, lid_closed: true, enrolled_count: 1 })), "no")
+  assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: false, status: "daemon_unreachable" })), "unknown")
+  assert.equal(Model.classifyProbeJson(JSON.stringify({ ok: false, status: "missing_pam" })), "no")
+})
+
+test("fresh manual lock (Super+L) arms on wake and does NOT trigger immediate scan", () => {
+  let state = Model.createInitialState(true)
+  let r = Model.onLockStarted(state)
+  state = r.state
+  assert.equal(r.action, "none")
+  assert.equal(state.phase, "waiting_for_wake")
+  assert.equal(state.paused, false)
+
+  // Mouse movement / keypress while already awake must NOT scan.
+  r = Model.onWake(state, 1000, false)
+  assert.equal(r.action, "none")
+  assert.equal(r.state.phase, "waiting_for_wake")
+})
+
+test("blank -> wake triggers exactly one immediate scan", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  let r = Model.onBlank(state, 5000)
+  state = r.state
+  assert.equal(state.paused, true)
+  assert.equal(state.phase, "paused")
+  assert.equal(r.action, "none")
+
+  r = Model.onWake(state, 10000, false)
+  state = r.state
+  assert.equal(r.action, "start_now")
+  assert.equal(state.phase, "scanning")
+  assert.equal(state.paused, false)
+
+  // Another wake event while awake/scanning does nothing.
+  r = Model.onWake(state, 10100, false)
+  assert.equal(r.action, "none")
+})
+
+test("suspend resume waits 500ms settle delay once even if wake repeats during settle", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onBlank(state, 5000).state
+  let r = Model.onSleepDetected(state, 6000)
+  state = r.state
+  assert.equal(state.sleptWhilePaused, true)
+
+  // First wake (e.g. runWake after faceResumeTimer sets sleptWhilePaused) schedules settle once.
+  r = Model.onWake(state, 60000, false)
+  state = r.state
+  assert.equal(r.action, "schedule_resume")
+  assert.equal(r.delayMs, 500)
+  assert.equal(state.phase, "settling_resume")
+  assert.equal(state.sleptWhilePaused, false)
+
+  // Duplicate suspend-resume notification while already settling does NOT re-schedule.
+  r = Model.onWake(state, 60010, true)
+  state = r.state
+  assert.equal(r.action, "none")
+  assert.equal(state.phase, "settling_resume")
+
+  r = Model.onResumeSettleElapsed(state)
+  state = r.state
+  assert.equal(r.action, "start_now")
+  assert.equal(state.phase, "scanning")
+})
+
+test("blank without observed sleep wakes immediately (no premature sleep settle)", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onBlank(state, 5000).state
+  // No onSleepDetected() called — mimics repeated lock IPC without actual suspend.
+  assert.equal(state.sleptWhilePaused, false)
+  const r = Model.onWake(state, 25000, false)
+  assert.equal(r.action, "start_now")
+  assert.equal(r.delayMs, 0)
+  assert.equal(r.state.phase, "scanning")
+})
+
+test("typing password aborts active scan and never restarts automatically", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onBlank(state, 5000).state
+  state = Model.onWake(state, 10000, false).state
+  assert.equal(state.phase, "scanning")
+
+  let r = Model.onPasswordTyping(state, 10200)
+  state = r.state
+  assert.equal(r.action, "abort")
+  assert.equal(state.phase, "completed")
+  assert.equal(state.lastOutcome, "cancelled")
+
+  // Further typing / wake events while awake do nothing.
+  assert.equal(Model.onWake(state, 10300, false).action, "none")
+  assert.equal(Model.onPasswordTyping(state, 10400).action, "none")
+})
+
+test("failure does NOT loop continuously and enforces 4000ms manual retry cooldown", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onBlank(state, 5000).state
+  state = Model.onWake(state, 10000, false).state
+
+  let r = Model.onAttemptFinished(state, "rejected", 12000)
+  state = r.state
+  assert.equal(r.action, "none")
+  assert.equal(state.phase, "completed")
+  assert.equal(state.lastOutcome, "rejected")
+
+  // Immediate click within 4000ms is blocked by cooldown.
+  r = Model.onManualRetry(state, 14000)
+  assert.equal(r.action, "cooldown")
+  assert.equal(r.remainingMs, 2000)
+  assert.equal(Model.canManualRetry(state, 14000), false)
+
+  // Click at >= 4000ms starts exactly one scan.
+  assert.equal(Model.canManualRetry(state, 16000), true)
+  r = Model.onManualRetry(state, 16000)
+  state = r.state
+  assert.equal(r.action, "start_now")
+  assert.equal(state.phase, "scanning")
+
+  // Double-click while already scanning does nothing.
+  r = Model.onManualRetry(state, 16050)
+  assert.equal(r.action, "none")
+})
+
+test("match unlocks session and resets state cleanly", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onBlank(state, 5000).state
+  state = Model.onWake(state, 10000, false).state
+
+  const r = Model.onAttemptFinished(state, "matched", 10400)
+  assert.equal(r.action, "unlock")
+  assert.equal(r.state.locked, false)
+  assert.equal(r.state.phase, "idle")
+})
+
+test("blank during active scan immediately aborts IR scan", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onBlank(state, 5000).state
+  state = Model.onWake(state, 10000, false).state
+  assert.equal(state.phase, "scanning")
+
+  const r = Model.onBlank(state, 10500)
+  assert.equal(r.action, "abort")
+  assert.equal(r.state.paused, true)
+  assert.equal(r.state.phase, "paused")
+})
+
+test("unavailable or unenrolled stays completely inactive on wake and manual click", () => {
+  let state = Model.onLockStarted(Model.createInitialState(false)).state
+  state = Model.onProbeResult(state, "no").state
+  assert.equal(state.available, false)
+
+  state = Model.onBlank(state, 5000).state
+  assert.equal(Model.onWake(state, 10000, false).action, "none")
+  assert.equal(Model.onWake(state, 15000, true).action, "none")
+  assert.equal(Model.onManualRetry(state, 20000).action, "none")
+})
+
+test("unlock aborts any settling or scanning attempt", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onWake(state, 20000, true).state
+  assert.equal(state.phase, "settling_resume")
+  const r = Model.onUnlocked(state)
+  assert.equal(r.action, "abort")
+  assert.equal(r.state.locked, false)
+  assert.equal(r.state.phase, "idle")
+})
+
+console.log(`All ${passed} FaceAuthModel.js tests passed.`)

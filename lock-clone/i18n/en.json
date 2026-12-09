@@ -1,0 +1,8 @@
+{
+  "face.scanning": "Scanning face…",
+  "face.ready": "Click to scan face",
+  "face.retry": "Face not recognized — click to retry",
+  "face.timeout": "Face scan timed out — click to retry",
+  "face.cooldown": "Wait a moment before retrying",
+  "face.unavailable": "Face authentication unavailable"
+}

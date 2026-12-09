@@ -1,0 +1,8 @@
+{
+  "face.scanning": "Escaneando rosto…",
+  "face.ready": "Clique para escanear o rosto",
+  "face.retry": "Rosto não reconhecido — clique para tentar novamente",
+  "face.timeout": "Tempo esgotado — clique para tentar novamente",
+  "face.cooldown": "Aguarde um instante antes de tentar novamente",
+  "face.unavailable": "Autenticação facial indisponível"
+}

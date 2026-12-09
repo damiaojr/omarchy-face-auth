@@ -1,0 +1,32 @@
+# Build artifacts
+build/
+*.o
+*.a
+*.so
+compile_commands.json
+.cache/
+
+# Downloaded ONNX model weights (not redistributed; checksums tracked in packaging/models/models.sha256)
+models/*.onnx
+models/*.tmp.*
+
+# Python bytecode
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Capture dumps, images, and staging artifacts
+*.raw
+*.png
+*.pgm
+*.ppm
+.stage*
+*.stage.*
+
+# Local editor and temporary files
+*.swp
+*.swo
+*~
+.DS_Store
+.vscode/
+.idea/
