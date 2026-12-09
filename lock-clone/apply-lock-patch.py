@@ -149,6 +149,7 @@ def patch_service_qml(service_path: Path) -> bool:
 
   function handleFaceWake(fromSuspend) {
     if (!lockRequested) return
+    if (!faceConfigured) refreshFaceStatus()
     executeFaceAction(FaceAuthModel.onWake(faceState, Date.now(), !!fromSuspend))
   }
 
@@ -274,7 +275,7 @@ def patch_service_qml(service_path: Path) -> bool:
         "  function noteSleepRequested() {\n"
         "    if (!lockRequested || !fingerprintPaused) return\n",
         "  function noteSleepRequested() {\n"
-        "    if (lockRequested && faceConfigured && faceState.paused) {\n"
+        "    if (lockRequested && (faceConfigured || faceCheckProc.running) && faceState.paused) {\n"
         "      faceResumeTimer.ticksLeft = 20\n"
         "      faceResumeTimer.lastTickMs = Date.now()\n"
         "      faceResumeTimer.restart()\n"
@@ -464,7 +465,7 @@ def patch_service_qml(service_path: Path) -> bool:
       var now = Date.now()
       var slept = FaceAuthModel.spannedSleep(now - lastTickMs, interval)
       lastTickMs = now
-      if (slept && root.lockRequested && root.faceConfigured && root.faceState.paused) {
+      if (slept && root.lockRequested && (root.faceConfigured || faceCheckProc.running) && root.faceState.paused) {
         stop()
         root.executeFaceAction(FaceAuthModel.onSleepDetected(root.faceState, now))
         root.runWake(idleBlankTimer.resumeMs)

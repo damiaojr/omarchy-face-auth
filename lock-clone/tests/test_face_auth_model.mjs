@@ -24,13 +24,13 @@ const READY_JSON = JSON.stringify({
   enrolled_count: 2
 })
 
-test("classifyProbe requires PAM + enabled + strobe + camera + models + templates + lid open", () => {
+test("classifyProbe requires PAM + enabled + strobe + camera + models + templates (ignores transient lid_closed)", () => {
   assert.equal(Model.classifyProbe(true, READY_JSON), "ready")
   assert.equal(Model.classifyProbe(false, READY_JSON), "no")
   assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: false, camera_available: true, strobe_available: true, models_loaded: true, enrolled_count: 1 })), "no")
   assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: true, camera_available: true, strobe_available: false, models_loaded: true, enrolled_count: 1 })), "no")
   assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: true, camera_available: true, strobe_available: true, models_loaded: true, enrolled_count: 0 })), "no")
-  assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: true, camera_available: true, strobe_available: true, models_loaded: true, lid_closed: true, enrolled_count: 1 })), "no")
+  assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: true, enabled: true, camera_available: true, strobe_available: true, models_loaded: true, lid_closed: true, enrolled_count: 1 })), "ready")
   assert.equal(Model.classifyProbe(true, JSON.stringify({ ok: false, status: "daemon_unreachable" })), "unknown")
   assert.equal(Model.classifyProbeJson(JSON.stringify({ ok: false, status: "missing_pam" })), "no")
 })
@@ -194,6 +194,43 @@ test("unlock aborts any settling or scanning attempt", () => {
   assert.equal(r.action, "abort")
   assert.equal(r.state.locked, false)
   assert.equal(r.state.phase, "idle")
+})
+
+test("lid-close lock probe (lid_closed: true) -> blank/sleep -> suspend resume schedules settle then scans", () => {
+  const lidClosedJson = JSON.stringify({
+    ok: true,
+    enabled: true,
+    camera_available: true,
+    strobe_available: true,
+    models_loaded: true,
+    lid_closed: true,
+    enrolled_count: 1
+  })
+  const probeStatus = Model.classifyProbe(true, lidClosedJson)
+  assert.equal(probeStatus, "ready")
+
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onProbeResult(state, probeStatus).state
+  assert.equal(state.available, true)
+  assert.equal(state.phase, "waiting_for_wake")
+
+  state = Model.onBlank(state, 5000).state
+  assert.equal(state.paused, true)
+  assert.equal(state.phase, "paused")
+
+  state = Model.onSleepDetected(state, 6000).state
+  assert.equal(state.sleptWhilePaused, true)
+
+  let r = Model.onWake(state, 3600000, true)
+  state = r.state
+  assert.equal(r.action, "schedule_resume")
+  assert.equal(r.delayMs, 500)
+  assert.equal(state.phase, "settling_resume")
+
+  r = Model.onResumeSettleElapsed(state)
+  state = r.state
+  assert.equal(r.action, "start_now")
+  assert.equal(state.phase, "scanning")
 })
 
 console.log(`All ${passed} FaceAuthModel.js tests passed.`)

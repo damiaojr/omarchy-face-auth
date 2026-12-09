@@ -74,7 +74,9 @@ function classifyProbe(pamPresent, statusJsonText) {
   if (obj.camera_available !== true) return "no"
   if (obj.strobe_available !== true) return "no"
   if (obj.models_loaded !== true) return "no"
-  if (obj.lid_closed === true) return "no"
+  // lid_closed is transient (e.g. lid-close sleep lock) and already gated
+  // per-attempt by /usr/bin/omarchy-hw-laptop-closed in /etc/pam.d/omarchy-lock-face
+  // and by omarchy-faced itself.
   var count = Number(obj.enrolled_count)
   if (!isFinite(count) || count <= 0) return "no"
   return "ready"
