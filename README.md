@@ -116,7 +116,7 @@ This idempotently inserts a marked `# BEGIN omarchy-face-auth` … `# END omarch
 ### 5. Install Omarchy Bar Plugin (`anansi.face-auth`)
 ```bash
 ./plugin/install-plugin.sh
-omarchy bar put anansi.face-auth --section right
+omarchy bar put anansi.face-auth --section tray
 ```
 
 ### 6. Install Cloned Omarchy Lock Screen (`<user>.lock` / `anansi.lock`)

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "anansi.face-auth",
   "name": "Face Auth",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "anansi",
   "description": "Active IR face authentication controls and enrollment",
   "kinds": [
@@ -16,6 +16,6 @@
     "description": "Active IR face authentication controls and enrollment",
     "category": "System",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "tray"
   }
 }
