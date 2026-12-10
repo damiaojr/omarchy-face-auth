@@ -1,10 +1,10 @@
 // Pure state machine for active-IR face authentication on the Omarchy lock screen.
 // Policy:
 // - Fresh manual lock (Super+L): armed on wake only, never scans immediately.
-// - Wake from blank: triggers one bounded scan immediately.
+// - Wake from blank or explicit system wake (e.g. lid-open IPC): triggers one bounded scan immediately.
 // - Resume from suspend: waits RESUME_SETTLE_MS (500ms) for IPU3/OV7251 settle,
 //   then triggers one bounded scan.
-// - Explicit manual click: triggers one bounded scan with MANUAL_RETRY_COOLDOWN_MS (4000ms) cooldown.
+// - Explicit manual click / empty Enter: triggers one bounded scan with MANUAL_RETRY_COOLDOWN_MS (4000ms) cooldown.
 // - Blank / suspend / password typing / unlock: aborts any active scan immediately.
 // - Never loops continuously after failure.
 
@@ -198,10 +198,11 @@ function onSleepDetected(state, nowMs) {
   return { state: next, action: wasActive ? "abort" : "none", delayMs: 0 }
 }
 
-// Wake from blank (fromSuspend=false) or resume from suspend (fromSuspend=true).
-// Input while already awake (!state.paused && !fromSuspend && !state.sleptWhilePaused)
-// is intentionally a no-op so mouse movement or typing never loops the IR LED.
-function onWake(state, nowMs, fromSuspend) {
+// Wake from blank (paused=true), explicit system wake (explicitWake=true, e.g. lid-open IPC),
+// or resume from suspend (fromSuspend=true or sleptWhilePaused=true).
+// Ordinary input while already awake (!state.paused && !isSuspendResume && !explicitWake)
+// is intentionally a no-op so mouse movement or typing never bounces a fresh Super+L or loops the IR LED.
+function onWake(state, nowMs, fromSuspend, explicitWake) {
   var s = state || createInitialState(false)
   var isSuspendResume = !!fromSuspend || s.sleptWhilePaused
   if (!s.locked || !s.available) {
@@ -211,17 +212,14 @@ function onWake(state, nowMs, fromSuspend) {
       delayMs: 0
     }
   }
-  if (!s.paused && !isSuspendResume) {
-    return { state: cloneState(s), action: "none", delayMs: 0 }
+  if (s.phase === "scanning" || s.phase === "settling_resume") {
+    return {
+      state: cloneState(s, { paused: false, sleptWhilePaused: false }),
+      action: "none",
+      delayMs: 0
+    }
   }
   if (isSuspendResume) {
-    if (s.phase === "settling_resume") {
-      return {
-        state: cloneState(s, { paused: false, sleptWhilePaused: false }),
-        action: "none",
-        delayMs: 0
-      }
-    }
     var settling = cloneState(s, {
       paused: false,
       sleptWhilePaused: false,
@@ -230,14 +228,17 @@ function onWake(state, nowMs, fromSuspend) {
     })
     return { state: settling, action: "schedule_resume", delayMs: RESUME_SETTLE_MS }
   }
-  // Wake from blank: trigger one bounded scan immediately.
-  var scanning = cloneState(s, {
-    paused: false,
-    sleptWhilePaused: false,
-    phase: "scanning",
-    lastOutcome: "none"
-  })
-  return { state: scanning, action: "start_now", delayMs: 0 }
+  if (s.paused || !!explicitWake) {
+    // Wake from blank or explicit system wake (e.g. lid-open): trigger one bounded scan immediately.
+    var scanning = cloneState(s, {
+      paused: false,
+      sleptWhilePaused: false,
+      phase: "scanning",
+      lastOutcome: "none"
+    })
+    return { state: scanning, action: "start_now", delayMs: 0 }
+  }
+  return { state: cloneState(s), action: "none", delayMs: 0 }
 }
 
 function onResumeSettleElapsed(state) {

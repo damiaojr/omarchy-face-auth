@@ -294,4 +294,84 @@ test("UX visibility: typing password aborts scan to cancelled and hides badge", 
   assert.equal(Model.shouldShowRetryButton(state), false)
 })
 
+test("AC lid-close (<5s before blank) -> explicit lid-open wake immediately scans", () => {
+  // Closing lid on AC power runs beginLock() (paused=false, phase="waiting_for_wake").
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  assert.equal(state.paused, false)
+  assert.equal(state.phase, "waiting_for_wake")
+
+  // Opening lid 3s later calls omarchy-shell lock wake -> onWake(state, now, false, true).
+  const r = Model.onWake(state, 3000, false, true)
+  state = r.state
+  assert.equal(r.action, "start_now")
+  assert.equal(r.delayMs, 0)
+  assert.equal(state.phase, "scanning")
+  assert.equal(state.paused, false)
+  assert.equal(state.sleptWhilePaused, false)
+  assert.equal(state.lastOutcome, "none")
+})
+
+test("ordinary mouse wake while awake (explicitWake=false) does NOT bounce manual Super+L", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  assert.equal(state.paused, false)
+  assert.equal(state.phase, "waiting_for_wake")
+
+  const r = Model.onWake(state, 1500, false, false)
+  assert.equal(r.action, "none")
+  assert.equal(r.delayMs, 0)
+  assert.equal(r.state.phase, "waiting_for_wake")
+  assert.equal(r.state.paused, false)
+})
+
+test("duplicate explicitWake=true while already scanning or settling_resume is a safe no-op", () => {
+  // Case 1: already scanning
+  let scanning = Model.onLockStarted(Model.createInitialState(true)).state
+  scanning = Model.onWake(scanning, 3000, false, true).state
+  assert.equal(scanning.phase, "scanning")
+
+  let r = Model.onWake(scanning, 3100, false, true)
+  assert.equal(r.action, "none")
+  assert.equal(r.delayMs, 0)
+  assert.equal(r.state.phase, "scanning")
+  assert.equal(r.state.paused, false)
+  assert.equal(r.state.sleptWhilePaused, false)
+
+  // Case 2: already settling_resume
+  let settling = Model.onLockStarted(Model.createInitialState(true)).state
+  settling = Model.onBlank(settling, 5000).state
+  settling = Model.onSleepDetected(settling, 6000).state
+  settling = Model.onWake(settling, 60000, true, false).state
+  assert.equal(settling.phase, "settling_resume")
+
+  r = Model.onWake(settling, 60050, false, true)
+  assert.equal(r.action, "none")
+  assert.equal(r.delayMs, 0)
+  assert.equal(r.state.phase, "settling_resume")
+  assert.equal(r.state.paused, false)
+  assert.equal(r.state.sleptWhilePaused, false)
+})
+
+test("manual trigger (empty Enter) works directly from waiting_for_wake and enforces cooldown after prior attempt", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  assert.equal(state.phase, "waiting_for_wake")
+
+  let r = Model.onManualRetry(state, 1000)
+  state = r.state
+  assert.equal(r.action, "start_now")
+  assert.equal(state.phase, "scanning")
+
+  state = Model.onAttemptFinished(state, "rejected", 3000).state
+  assert.equal(state.phase, "completed")
+
+  // Within 4000ms cooldown after attempt end.
+  r = Model.onManualRetry(state, 5000)
+  assert.equal(r.action, "cooldown")
+  assert.equal(r.remainingMs, 2000)
+
+  // After cooldown expires.
+  r = Model.onManualRetry(state, 7000)
+  assert.equal(r.action, "start_now")
+  assert.equal(r.state.phase, "scanning")
+})
+
 console.log(`All ${passed} FaceAuthModel.js tests passed.`)

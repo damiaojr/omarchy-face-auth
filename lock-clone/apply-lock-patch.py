@@ -156,10 +156,10 @@ def patch_service_qml(service_path: Path) -> bool:
     executeFaceAction(FaceAuthModel.onBlank(faceState, Date.now()))
   }
 
-  function handleFaceWake(fromSuspend) {
+  function handleFaceWake(fromSuspend, explicitWake) {
     if (!lockRequested) return
     if (!faceConfigured) refreshFaceStatus()
-    executeFaceAction(FaceAuthModel.onWake(faceState, Date.now(), !!fromSuspend))
+    executeFaceAction(FaceAuthModel.onWake(faceState, Date.now(), !!fromSuspend, !!explicitWake))
   }
 
   function handleFaceSuspendResume() {
@@ -259,12 +259,30 @@ def patch_service_qml(service_path: Path) -> bool:
         "Service.qml beginLock",
     )
 
-    # 7. Handle wake from blank or suspend inside runWake()
+    # 7. Handle wake from blank, suspend, or explicit system wake inside runWake()
     text = replace_once(
         text,
+        "  function runWake(delayMs) {\n"
+        "    if (lockRequested && fingerprintPaused && fingerprintResumeTimer.running\n"
+        "        && FingerprintModel.spannedSleep(Date.now() - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)) {\n"
+        "      fingerprintResumeTimer.stop()\n"
+        "      fingerprintSleptWhilePaused = true\n"
+        "      delayMs = Math.max(delayMs || 0, idleBlankTimer.resumeMs)\n"
+        "    }\n"
+        "    if (!wakeProcess.running) wakeProcess.running = true\n"
+        "    if (lockRequested) armBlankTimer(delayMs)\n"
         "    resumeFingerprint()\n"
         "    nudgeFingerprint()\n"
         "  }\n",
+        "  function runWake(delayMs, explicitWake) {\n"
+        "    if (lockRequested && fingerprintPaused && fingerprintResumeTimer.running\n"
+        "        && FingerprintModel.spannedSleep(Date.now() - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)) {\n"
+        "      fingerprintResumeTimer.stop()\n"
+        "      fingerprintSleptWhilePaused = true\n"
+        "      delayMs = Math.max(delayMs || 0, idleBlankTimer.resumeMs)\n"
+        "    }\n"
+        "    if (!wakeProcess.running) wakeProcess.running = true\n"
+        "    if (lockRequested) armBlankTimer(delayMs)\n"
         "    resumeFingerprint()\n"
         "    nudgeFingerprint()\n"
         "    var faceResumedFromSleep = false\n"
@@ -275,7 +293,7 @@ def patch_service_qml(service_path: Path) -> bool:
         "      delayMs = Math.max(delayMs || 0, idleBlankTimer.resumeMs)\n"
         "      armBlankTimer(delayMs)\n"
         "    }\n"
-        "    handleFaceWake(faceResumedFromSleep)\n"
+        "    handleFaceWake(faceResumedFromSleep, !!explicitWake)\n"
         "  }\n",
         "Service.qml runWake",
     )
@@ -584,7 +602,22 @@ def patch_service_qml(service_path: Path) -> bool:
         "Service.qml Component.onCompleted",
     )
 
-    # 19. Report face auth fields in ShellIpc status() & refresh in preview()
+    # 19. Signal explicit system wake in ShellIpc.wake(), report face auth fields in status(), & refresh in preview()
+    text = replace_once(
+        text,
+        "    function wake(): string {\n"
+        "      if (!root.currentlyLocked()) return \"unlocked\"\n"
+        "      root.runWake()\n"
+        "      return \"ok\"\n"
+        "    }\n",
+        "    function wake(): string {\n"
+        "      if (!root.currentlyLocked()) return \"unlocked\"\n"
+        "      root.runWake(undefined, true)\n"
+        "      return \"ok\"\n"
+        "    }\n",
+        "Service.qml ShellIpc.wake",
+    )
+
     text = replace_once(
         text,
         "        fingerprint: root.fingerprintConfigured,\n"
@@ -650,6 +683,26 @@ def patch_lock_view_qml(view_path: Path) -> bool:
         "    directory: Qt.resolvedUrl(\"i18n\")\n"
         "  }\n",
         "LockView.qml signal and translations",
+    )
+
+    # 2b. Pressing Enter on an empty password box triggers manual face auth when configured and idle
+    text = replace_once(
+        text,
+        "        onAccepted: {\n"
+        "          var submitted = root.passwordText\n"
+        "          root.passwordTextEdited(\"\")\n"
+        "          if (submitted.length > 0) root.submitPassword(submitted)\n"
+        "        }\n",
+        "        onAccepted: {\n"
+        "          var submitted = root.passwordText\n"
+        "          root.passwordTextEdited(\"\")\n"
+        "          if (submitted.length > 0) {\n"
+        "            root.submitPassword(submitted)\n"
+        "          } else if (root.faceConfigured && !root.faceScanning) {\n"
+        "            root.faceRetryRequested()\n"
+        "          }\n"
+        "        }\n",
+        "LockView.qml passwordInput.onAccepted",
     )
 
     # 3. Give fingerprintUnavailableNotice an id and append clickable face-auth badge
