@@ -10,7 +10,7 @@ Built around direct Linux V4L2/Media Controller ioctls, alternating IR strobe su
 - **Fast native C++20 daemon (`omarchy-faced`):** Direct kernel ioctls (`MEDIA_IOC_G_TOPOLOGY`, `MEDIA_IOC_SETUP_LINK`, `VIDIOC_SUBDEV_S_FMT`, `VIDIOC_S_FMT`, MMAP ring buffer) + `onnxruntime-cpu` (YuNet + 5-point Umeyama alignment + SFace 128-D embeddings). Zero `v4l2loopback`, zero OpenCV, and zero Python runtime in the authentication path.
 - **~380 ms CPU verification:** Empirically measured end-to-end active-IR match on Surface Laptop 1 (Intel Kaby Lake) across 2 consecutive confirmed `(lit, dark)` pairs.
 - **Pure-C PAM module (`pam_omarchy_face.so`):** Links **only** `libpam` + `libc` (no C++ standard library, no ONNX Runtime inside PAM callers). Enforces mutual `SO_PEERCRED`, non-blocking 250 ms connect timeout, and `pam_faillock`-safe password fallback.
-- **Cloned Omarchy lock screen (`<user>.lock`):** Integrates parallel IR face unlock alongside password entry, automatically scanning on wake/resume (staying quiet when manually locking with `Super+L`, with a manual retry button and instant cancel on typing).
+- **Cloned Omarchy lock screen (`<user>.lock`):** Windows 11 Hello–style parallel IR face unlock alongside password entry—quiet on `Super+L` (press `Enter` on an empty box to scan immediately), automatic single scan on wake/lid-open/suspend-resume, retry button only on failure/timeout, and instant abort on typing or blanking.
 - **Omarchy bar plugin (`anansi.face-auth`):** Live daemon/template/lid status indicator, quick toggle, template management, and enrollment workflow (`en` + `pt-BR` i18n).
 
 ## Architecture
@@ -119,16 +119,28 @@ This idempotently inserts a marked `# BEGIN omarchy-face-auth` … `# END omarch
 omarchy bar put anansi.face-auth --section right
 ```
 
-### 6. Install Cloned Omarchy Lock Screen (`<user>.lock`)
+### 6. Install Cloned Omarchy Lock Screen (`<user>.lock` / `anansi.lock`)
 ```bash
 ./lock-clone/install-lock-clone.sh
 ```
-Clones the stock Omarchy lock plugin into `~/.config/omarchy/plugins/<user>.lock`, validates it before swapping, and enables it.
+Clones the stock Omarchy lock plugin into `~/.config/omarchy/plugins/<user>.lock` (e.g. `anansi.lock`), validates it before swapping, and enables it.
 
-**Lock screen behavior:**
-- **Wake / resume:** Automatically starts a single active-IR face scan using `/etc/pam.d/omarchy-lock-face` in parallel with the password field.
-- **Manual lock (`Super+L`):** Stays quiet (does not immediately unlock in front of you while you step away); press the face-scan retry action whenever you want to unlock by face, or type your password at any moment (typing immediately cancels active IR capture).
-- **Clamshell closed:** Skipped cleanly via `/usr/bin/omarchy-hw-laptop-closed` and the daemon's ACPI lid check.
+> **Updating an already-loaded clone:** Because `<user>.lock` (`anansi.lock`) runs with `keepLoaded: true`, run `omarchy-restart-shell` after re-running `./lock-clone/install-lock-clone.sh` so the running `omarchy-shell` loads the updated QML/JS immediately.
+
+**Lock screen behavior (Windows 11 Hello–style):**
+- **Lid open & wake from blank / suspend resume:**
+  - Opening the lid (even briefly on AC power before the 5 s blank timer fires, via `omarchy-system-lid-open` → `omarchy-shell lock wake`) or waking from screen blank immediately starts one bounded active-IR face scan via `/etc/pam.d/omarchy-lock-face`.
+  - Resuming from suspend waits a **500 ms** settle delay (`RESUME_SETTLE_MS`) for IPU3/OV7251 to resume, then starts one bounded scan.
+  - Transient `lid_closed: true` during lid-close sleep locking does not disable lock face auth; closed-lid scans are gated per-attempt by `/usr/bin/omarchy-hw-laptop-closed` in `/etc/pam.d/omarchy-lock-face` and by `omarchy-faced`.
+- **Manual lock (`Super+L`):**
+  - Stays quiet with no face button shown so locking does not immediately bounce back into the desktop while you are still facing the laptop.
+  - To unlock immediately with your face before the 5 s blank timer fires, press **`Enter`** on the empty password box.
+- **UI feedback & priority:**
+  - **Hidden by default** on fresh manual lock / idle.
+  - **Non-clickable status pill** (`"Looking for you…"` / `"Procurando você…"`) while scanning or settling after suspend resume.
+  - **Immediate unlock** straight to the desktop on match.
+  - **Clickable retry button** (`"Couldn’t recognize you — Try again"`, `"Face scan timed out — Try again"`, `"Face unlock unavailable — Try again"`) appears **only** if a scan fails, times out, or is unavailable (with a 4 s auto-clearing cooldown; never loops continuously).
+  - **Password always wins:** Typing a password immediately aborts any active scan and hides the pill; `idleBlankTimer` is never blocked by face scanning, and blanking or suspending aborts the IR emitter immediately.
 
 ## Security Model & Anti-Spoofing
 
