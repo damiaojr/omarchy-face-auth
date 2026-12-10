@@ -122,6 +122,21 @@ function canManualRetry(state, nowMs) {
   return cooldownRemainingMs(s, nowMs) === 0
 }
 
+function shouldShowStatus(state) {
+  var s = state || createInitialState(false)
+  if (!s.available || !s.locked || s.paused) return false
+  return s.phase === "scanning" || s.phase === "settling_resume"
+}
+
+function shouldShowRetryButton(state) {
+  var s = state || createInitialState(false)
+  if (!s.available || !s.locked || s.paused) return false
+  if (s.phase === "scanning" || s.phase === "settling_resume") return false
+  return s.lastOutcome === "rejected"
+    || s.lastOutcome === "timeout"
+    || s.lastOutcome === "unavailable"
+}
+
 // Fresh manual lock (Super+L): arms on wake without scanning immediately.
 function onLockStarted(state) {
   var next = cloneState(state, {
@@ -324,6 +339,8 @@ if (typeof module !== "undefined") {
     classifyProbeJson: classifyProbeJson,
     cooldownRemainingMs: cooldownRemainingMs,
     canManualRetry: canManualRetry,
+    shouldShowStatus: shouldShowStatus,
+    shouldShowRetryButton: shouldShowRetryButton,
     onLockStarted: onLockStarted,
     onProbeResult: onProbeResult,
     onBlank: onBlank,

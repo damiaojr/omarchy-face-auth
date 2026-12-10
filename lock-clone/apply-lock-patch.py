@@ -92,10 +92,13 @@ def patch_service_qml(service_path: Path) -> bool:
     if (res.action === "abort") {
       faceResumeSettleTimer.stop()
       faceAttemptTimer.stop()
+      faceCooldownTimer.stop()
+      faceCooldownNotice = false
       if (facePam.active) facePam.abort()
       return
     }
     if (res.action === "schedule_resume") {
+      faceCooldownTimer.stop()
       faceCooldownNotice = false
       faceAttemptTimer.stop()
       if (facePam.active) facePam.abort()
@@ -105,6 +108,7 @@ def patch_service_qml(service_path: Path) -> bool:
       return
     }
     if (res.action === "start_now") {
+      faceCooldownTimer.stop()
       faceCooldownNotice = false
       startFacePam()
       return
@@ -112,12 +116,15 @@ def patch_service_qml(service_path: Path) -> bool:
     if (res.action === "unlock") {
       faceResumeSettleTimer.stop()
       faceAttemptTimer.stop()
+      faceCooldownTimer.stop()
       faceCooldownNotice = false
       finishUnlock()
       return
     }
     if (res.action === "cooldown") {
       faceCooldownNotice = true
+      faceCooldownTimer.interval = Math.max(1, res.remainingMs || FaceAuthModel.MANUAL_RETRY_COOLDOWN_MS)
+      faceCooldownTimer.restart()
     }
   }
 
@@ -138,11 +145,13 @@ def patch_service_qml(service_path: Path) -> bool:
   }
 
   function beginFaceLock() {
+    faceCooldownTimer.stop()
     faceCooldownNotice = false
     executeFaceAction(FaceAuthModel.onLockStarted(faceState))
   }
 
   function pauseFace() {
+    faceCooldownTimer.stop()
     faceCooldownNotice = false
     executeFaceAction(FaceAuthModel.onBlank(faceState, Date.now()))
   }
@@ -165,6 +174,7 @@ def patch_service_qml(service_path: Path) -> bool:
   }
 
   function cancelFaceForPassword() {
+    faceCooldownTimer.stop()
     faceCooldownNotice = false
     executeFaceAction(FaceAuthModel.onPasswordTyping(faceState, Date.now()))
   }
@@ -212,6 +222,7 @@ def patch_service_qml(service_path: Path) -> bool:
         "    if (fingerprintPam.active) fingerprintPam.abort()\n"
         "    faceResumeSettleTimer.stop()\n"
         "    faceAttemptTimer.stop()\n"
+        "    faceCooldownTimer.stop()\n"
         "    faceResumeTimer.stop()\n"
         "    faceCooldownNotice = false\n"
         "    if (facePam.active) facePam.abort()\n"
@@ -438,6 +449,13 @@ def patch_service_qml(service_path: Path) -> bool:
     interval: FaceAuthModel.ATTEMPT_TIMEOUT_MS
     repeat: false
     onTriggered: root.timeoutFaceAttempt()
+  }
+
+  Timer {
+    id: faceCooldownTimer
+    interval: FaceAuthModel.MANUAL_RETRY_COOLDOWN_MS
+    repeat: false
+    onTriggered: root.faceCooldownNotice = false
   }
 
   Timer {
@@ -668,19 +686,31 @@ def patch_lock_view_qml(view_path: Path) -> bool:
       horizontalAlignment: Text.AlignHCenter
     }
 
-    // Subtle clickable active-IR face authentication status pill below the field.
+    // Active-IR face authentication pill below the field (Windows Hello UX):
+    // - Hidden on fresh manual lock / idle / cancelled.
+    // - Non-clickable status pill while scanning or settling after suspend resume.
+    // - Clickable retry button only after failure, timeout, or unavailable.
     BorderSurface {
       id: faceBadge
       objectName: "faceAuthIndicator"
-      readonly property bool shown: root.faceConfigured
+      readonly property bool retryableOutcome: root.faceOutcome === "rejected"
+        || root.faceOutcome === "timeout"
+        || root.faceOutcome === "unavailable"
+      readonly property bool showStatus: root.faceConfigured && root.faceScanning
+      readonly property bool showRetry: root.faceConfigured
+        && !root.faceScanning
+        && root.facePhase !== "paused"
+        && retryableOutcome
+      readonly property bool shown: showStatus || showRetry
+      readonly property bool clickable: showRetry && root.inputEnabled
       readonly property bool isError: root.faceOutcome === "unavailable"
       readonly property string statusText: {
-        if (root.faceScanning) return faceStrings.t("face.scanning")
+        if (showStatus) return faceStrings.t("face.scanning")
         if (root.faceCooldownNotice) return faceStrings.t("face.cooldown")
         if (root.faceOutcome === "rejected") return faceStrings.t("face.retry")
         if (root.faceOutcome === "timeout") return faceStrings.t("face.timeout")
         if (root.faceOutcome === "unavailable") return faceStrings.t("face.unavailable")
-        return faceStrings.t("face.ready")
+        return ""
       }
 
       visible: shown
@@ -698,8 +728,8 @@ def patch_lock_view_qml(view_path: Path) -> bool:
         1,
         "border-alpha"
       )
-      opacity: shown ? (faceBadgeMouse.containsMouse || root.faceScanning ? 1.0 : 0.84) : 0
-      scale: faceBadgeMouse.pressed ? 0.97 : 1.0
+      opacity: shown ? ((clickable && faceBadgeMouse.containsMouse) || root.faceScanning ? 1.0 : 0.84) : 0
+      scale: clickable && faceBadgeMouse.pressed ? 0.97 : 1.0
 
       Behavior on opacity {
         NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
@@ -741,7 +771,7 @@ def patch_lock_view_qml(view_path: Path) -> bool:
       MouseArea {
         id: faceBadgeMouse
         anchors.fill: parent
-        enabled: root.inputEnabled && root.faceConfigured && !root.faceScanning
+        enabled: faceBadge.clickable
         hoverEnabled: true
         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: {

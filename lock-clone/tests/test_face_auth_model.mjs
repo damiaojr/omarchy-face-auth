@@ -233,4 +233,65 @@ test("lid-close lock probe (lid_closed: true) -> blank/sleep -> suspend resume s
   assert.equal(state.phase, "scanning")
 })
 
+test("UX visibility: fresh manual lock hides badge completely", () => {
+  let state = Model.createInitialState(true)
+  assert.equal(Model.shouldShowStatus(state), false)
+  assert.equal(Model.shouldShowRetryButton(state), false)
+
+  state = Model.onLockStarted(state).state
+  assert.equal(state.phase, "waiting_for_wake")
+  assert.equal(state.lastOutcome, "none")
+  assert.equal(Model.shouldShowStatus(state), false)
+  assert.equal(Model.shouldShowRetryButton(state), false)
+})
+
+test("UX visibility: wake/settle/scanning shows non-clickable status only", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onBlank(state, 5000).state
+  assert.equal(Model.shouldShowStatus(state), false)
+  assert.equal(Model.shouldShowRetryButton(state), false)
+
+  // Suspend resume -> settling_resume shows status only, NOT retry button.
+  state = Model.onSleepDetected(state, 6000).state
+  state = Model.onWake(state, 60000, true).state
+  assert.equal(state.phase, "settling_resume")
+  assert.equal(Model.shouldShowStatus(state), true)
+  assert.equal(Model.shouldShowRetryButton(state), false)
+
+  // Scanning shows status only, NOT retry button.
+  state = Model.onResumeSettleElapsed(state).state
+  assert.equal(state.phase, "scanning")
+  assert.equal(Model.shouldShowStatus(state), true)
+  assert.equal(Model.shouldShowRetryButton(state), false)
+})
+
+test("UX visibility: rejected, timeout, and unavailable show clickable retry button", () => {
+  for (const outcome of ["rejected", "timeout", "unavailable"]) {
+    let state = Model.onLockStarted(Model.createInitialState(true)).state
+    state = Model.onBlank(state, 5000).state
+    state = Model.onWake(state, 10000, false).state
+    state = Model.onAttemptFinished(state, outcome, 12000).state
+    assert.equal(state.lastOutcome, outcome)
+    assert.equal(Model.shouldShowStatus(state), false)
+    assert.equal(Model.shouldShowRetryButton(state), true)
+
+    // Blanking hides the retry button again.
+    const blanked = Model.onBlank(state, 15000).state
+    assert.equal(Model.shouldShowStatus(blanked), false)
+    assert.equal(Model.shouldShowRetryButton(blanked), false)
+  }
+})
+
+test("UX visibility: typing password aborts scan to cancelled and hides badge", () => {
+  let state = Model.onLockStarted(Model.createInitialState(true)).state
+  state = Model.onBlank(state, 5000).state
+  state = Model.onWake(state, 10000, false).state
+  assert.equal(Model.shouldShowStatus(state), true)
+
+  state = Model.onPasswordTyping(state, 10200).state
+  assert.equal(state.lastOutcome, "cancelled")
+  assert.equal(Model.shouldShowStatus(state), false)
+  assert.equal(Model.shouldShowRetryButton(state), false)
+})
+
 console.log(`All ${passed} FaceAuthModel.js tests passed.`)
